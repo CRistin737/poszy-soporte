@@ -163,7 +163,9 @@ mod desktop {
             return "".to_owned();
         }
         // Debe guardarla el servicio; si este proceso hace de servidor, se perdería.
-        if !crate::platform::windows::is_self_service_running() || crate::common::is_server_running()
+        if !crate::platform::windows::is_self_service_running()
+            || crate::common::is_server_running()
+            || crate::ipc::poszy_is_connected()
         {
             return "".to_owned();
         }
@@ -198,6 +200,10 @@ pub fn command(key: &str) -> Option<String> {
             "poszy-install" => {
                 desktop::install();
                 "".to_owned()
+            }
+            "poszy-connected" => {
+                let answer = if crate::ipc::poszy_is_connected() { "Y" } else { "N" };
+                answer.to_owned()
             }
             "poszy-install-state" => desktop::install_state().to_owned(),
             "poszy-new-key" => desktop::take_new_key(),

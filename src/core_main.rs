@@ -382,6 +382,10 @@ pub fn core_main() -> Option<CoreMainAction> {
             }
             return None;
         } else if args[0] == "--install-service" {
+            if crate::ipc::poszy_is_connected() {
+                println!("Not allowed while a session is active");
+                return None;
+            }
             log::info!("start --install-service");
             crate::platform::install_service();
             return None;
@@ -420,7 +424,7 @@ pub fn core_main() -> Option<CoreMainAction> {
             }
             return None;
         } else if args[0] == "--import-config" {
-            if args.len() == 2 {
+            if args.len() == 2 && !crate::ipc::poszy_is_connected() {
                 let filepath;
                 let path = std::path::Path::new(&args[1]);
                 if !path.is_absolute() {

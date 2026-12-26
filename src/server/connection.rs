@@ -2859,9 +2859,10 @@ impl Connection<'_> {
         control_permissions: &Option<ControlPermissions>,
     ) -> bool {
         use hbb_common::rendezvous_proto::control_permissions::Permission;
-        // Poszy Soporte: el servidor no puede ampliar los permisos fijados.
-        let _ = control_permissions;
-        let control_permissions: &Option<ControlPermissions> = &None;
+        // Poszy Soporte: el servidor solo puede restringir, nunca ampliar lo fijado.
+        if !Self::is_permission_enabled_locally(enable_prefix_option) {
+            return false;
+        }
         if let Some(control_permissions) = control_permissions {
             let permission = match enable_prefix_option {
                 keys::OPTION_ENABLE_KEYBOARD => Some(Permission::keyboard),
@@ -7090,6 +7091,15 @@ pub struct AuthedConn {
     pub session_key: SessionKey,
     pub sender: mpsc::UnboundedSender<Data>,
     pub printer: bool,
+}
+
+/// Poszy Soporte: al quitar el permiso nadie puede seguir ni volver con la sesión guardada.
+pub fn poszy_revoke_access() {
+    password::update_temporary_password();
+    SESSIONS.lock().unwrap().clear();
+    for c in AUTHED_CONNS.lock().unwrap().iter() {
+        c.sender.send(Data::Close).ok();
+    }
 }
 
 mod raii {

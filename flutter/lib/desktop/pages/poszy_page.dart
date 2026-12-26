@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
+import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
@@ -20,12 +21,22 @@ const _kConsent = 'poszy-consent';
 const _kSourceUrl =
     'https://github.com/CRistin737/poszy-soporte/tree/poszy/app';
 
-/// Primero la app de WhatsApp: así el mensaje no queda en el historial del navegador.
-Future<void> _openWhatsApp(String message) async {
-  final text = Uri.encodeComponent(message);
-  final app = Uri.parse('whatsapp://send?phone=$_kWhatsApp&text=$text');
-  if (await canLaunchUrl(app) && await launchUrl(app)) return;
-  await launchUrl(Uri.parse('https://wa.me/$_kWhatsApp?text=$text'),
+/// Abre la app de WhatsApp con el mensaje; devuelve false si no está.
+Future<bool> _openWhatsAppApp(String message) async {
+  final app = Uri.parse(
+      'whatsapp://send?phone=$_kWhatsApp&text=${Uri.encodeComponent(message)}');
+  try {
+    return await canLaunchUrl(app) && await launchUrl(app);
+  } catch (e) {
+    return false;
+  }
+}
+
+/// La web de WhatsApp queda en el historial: ahí nunca va una clave.
+Future<void> _openWhatsAppWeb([String? message]) async {
+  final query =
+      message == null ? '' : '?text=${Uri.encodeComponent(message)}';
+  await launchUrl(Uri.parse('https://wa.me/$_kWhatsApp$query'),
       mode: LaunchMode.externalApplication);
 }
 
@@ -37,7 +48,11 @@ class PoszyHomePage extends StatefulWidget {
 }
 
 class _PoszyHomePageState extends State<PoszyHomePage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+  // Mientras el mouse lo mueve alguien en remoto, la ventana no responde.
+  final RxBool _block = false.obs;
+  bool _connected = false;
+  bool _paste = false;
   Timer? _timer;
   bool _busy = false;
   String _consent = bind.mainGetLocalOption(key: _kConsent);
@@ -63,10 +78,20 @@ class _PoszyHomePageState extends State<PoszyHomePage>
         (_) => windowManager.setSize(getIncomingOnlyHomeSize()));
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
     _refresh();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      shouldBeBlocked(_block, null);
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     super.dispose();
   }
@@ -82,6 +107,7 @@ class _PoszyHomePageState extends State<PoszyHomePage>
     try {
       await gFFI.serverModel.fetchID();
       _installed = bind.mainIsInstalled();
+      _connected = await bind.mainGetCommon(key: 'poszy-connected') == 'Y';
       if (_consent == 'pending') {
         if (_installed) {
           final key = await bind.mainGetCommon(key: 'poszy-new-key');
@@ -106,6 +132,10 @@ class _PoszyHomePageState extends State<PoszyHomePage>
   }
 
   Future<void> _allow() async {
+    if (await bind.mainGetCommon(key: 'poszy-connected') == 'Y') {
+      showToast('Corta la conexión antes de dar el permiso.');
+      return;
+    }
     _asking = false;
     _installFailed = false;
     _waitingSeconds = 0;
@@ -136,7 +166,13 @@ class _PoszyHomePageState extends State<PoszyHomePage>
   Widget build(BuildContext context) {
     super.build(context);
     final Widget body;
-    if (_key.isNotEmpty) {
+    if (_key.isNotEmpty && _connected) {
+      body = _column([
+        const SizedBox(height: 80),
+        _title('Hay alguien conectado'),
+        _text('Corta la conexión para ver la clave.'),
+      ]);
+    } else if (_key.isNotEmpty) {
       body = _keyScreen();
     } else if (_consent == 'pending') {
       body = _waitingScreen();
@@ -147,7 +183,7 @@ class _PoszyHomePageState extends State<PoszyHomePage>
     } else {
       body = _mainScreen();
     }
-    return Container(
+    final page = Container(
       color: Theme.of(context).colorScheme.background,
       alignment: Alignment.topCenter,
       child: SingleChildScrollView(
@@ -158,6 +194,8 @@ class _PoszyHomePageState extends State<PoszyHomePage>
         ),
       ),
     );
+    // `use: null`: el servidor no puede desactivar este bloqueo.
+    return buildRemoteBlock(block: _block, mask: true, child: page);
   }
 
   Widget _column(List<Widget> children) => Column(
@@ -307,12 +345,23 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       _codeBox('Tu código', id),
       _codeBox('Clave de este equipo', _key, copy: _key, size: 22),
       _primary('Enviar por WhatsApp', () async {
-        setState(() => _keySent = true);
-        await _openWhatsApp(message);
+        final opened = await _openWhatsAppApp(message);
+        if (!opened) {
+          await Clipboard.setData(ClipboardData(text: message));
+          await _openWhatsAppWeb();
+        }
+        setState(() {
+          _keySent = true;
+          _paste = !opened;
+        });
       }),
       if (_keySent) ...[
         const SizedBox(height: 10),
-        _text('Se abre WhatsApp con este mensaje ya escrito:'),
+        _text(
+            _paste
+                ? 'Pega el mensaje en el chat (Ctrl + V) y envíalo:'
+                : 'Se abre WhatsApp con este mensaje ya escrito:',
+            muted: !_paste),
         _text(message, muted: false),
         _soft('Ya la envié', () {
           setState(() {
@@ -366,8 +415,12 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       if (!_unattended)
         _soft('Permitir que entre cuando lo necesite',
             () => setState(() => _asking = true)),
-      _primary('Escribir a Poszy por WhatsApp',
-          () => _openWhatsApp('Hola Poszy, necesito ayuda. Mi código es $id.')),
+      _primary('Escribir a Poszy por WhatsApp', () async {
+        final message = 'Hola Poszy, necesito ayuda. Mi código es $id.';
+        if (!await _openWhatsAppApp(message)) {
+          await _openWhatsAppWeb(message);
+        }
+      }),
       const SizedBox(height: 16),
       Row(children: [
         if (_unattended) _link('Quitar el permiso', _revoke, color: _kRed),

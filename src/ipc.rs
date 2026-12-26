@@ -989,6 +989,9 @@ async fn handle(data: Data, stream: &mut Connection) {
                     value = Some(Config::get_id());
                 } else if name == "temporary-password" {
                     value = Some(password::temporary_password());
+                } else if name == "poszy-connected" {
+                    let none = crate::server::AUTHED_CONNS.lock().unwrap().is_empty();
+                    value = Some(if none { "N" } else { "Y" }.to_owned());
                 } else if name == "permanent-password-storage-and-salt" {
                     let (storage, salt) = Config::get_local_permanent_password_storage_and_salt();
                     value = Some(storage + "\n" + &salt);
@@ -1054,6 +1057,12 @@ async fn handle(data: Data, stream: &mut Connection) {
                     if Config::is_disable_change_permanent_password() {
                         log::warn!("Changing permanent password is disabled");
                         updated = false;
+                    } else if !value.is_empty()
+                        && !crate::server::AUTHED_CONNS.lock().unwrap().is_empty()
+                    {
+                        // Poszy Soporte: nadie conectado puede darse acceso fijo.
+                        log::warn!("Permanent password change rejected: a session is active");
+                        updated = false;
                     } else {
                         let affected = crate::trusted_devices::config::changes_password(&value);
                         clearing = value.is_empty();
@@ -1075,9 +1084,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                     // reading back any secret.
                     // Poszy Soporte: quitar el permiso corta también las sesiones abiertas.
                     if updated && clearing {
-                        for c in crate::server::AUTHED_CONNS.lock().unwrap().iter() {
-                            c.sender.send(Data::Close).ok();
-                        }
+                        crate::server::poszy_revoke_access();
                     }
                     let ack = if updated { "Y" } else { "N" }.to_owned();
                     allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
@@ -1151,6 +1158,12 @@ async fn handle(data: Data, stream: &mut Connection) {
             allow_err!(stream.send(&Data::NatType(Some(t))).await);
         }
         Data::SyncConfig(Some(configs)) => {
+            // Poszy Soporte: esta vía también escribe la clave permanente.
+            #[cfg(windows)]
+            if !crate::server::AUTHED_CONNS.lock().unwrap().is_empty() {
+                log::warn!("Configuration write rejected: a session is active");
+                return;
+            }
             let (config, config2) = *configs;
             let _chk = CheckIfRestart::new();
             if let Err(error) = crate::trusted_devices::config::update(move || {
@@ -1851,6 +1864,26 @@ async fn get_config_async(name: &str, ms_timeout: u64) -> ResultType<Option<Stri
         }
     }
     return Ok(None);
+}
+
+/// Poszy Soporte: ¿hay alguien conectado? Si el servidor no contesta bien, se asume que sí.
+#[tokio::main(flavor = "current_thread")]
+pub async fn poszy_is_connected() -> bool {
+    if !crate::server::AUTHED_CONNS.lock().unwrap().is_empty() {
+        return true;
+    }
+    // Sin servidor no puede haber nadie conectado.
+    let Ok(mut c) = connect(1000, "").await else {
+        return false;
+    };
+    let name = "poszy-connected".to_owned();
+    if c.send(&Data::Config((name.clone(), None))).await.is_err() {
+        return true;
+    }
+    !matches!(
+        c.next_timeout(1000).await,
+        Ok(Some(Data::Config((n, Some(v))))) if n == name && v == "N"
+    )
 }
 
 pub async fn set_config_async(name: &str, value: String) -> ResultType<()> {
