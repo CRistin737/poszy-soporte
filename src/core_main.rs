@@ -212,6 +212,10 @@ pub fn core_main() -> Option<CoreMainAction> {
         }
     }
     #[cfg(windows)]
+    if crate::poszy::command_line(&args) {
+        return None;
+    }
+    #[cfg(windows)]
     if !crate::platform::is_installed() && (_is_elevate || _is_run_as_system) {
         crate::platform::elevate_or_run_as_system(click_setup, _is_elevate, _is_run_as_system);
         return None;
@@ -226,6 +230,11 @@ pub fn core_main() -> Option<CoreMainAction> {
         {
             crate::platform::try_remove_temp_update_files();
             hbb_common::config::PeerConfig::preload_peers();
+        }
+        // Si ya está instalado y esta es otra copia: abrir la instalada o actualizarla.
+        #[cfg(windows)]
+        if crate::poszy::handle_other_copy() {
+            return None;
         }
         std::thread::spawn(move || crate::start_server(false, no_server));
     } else {
@@ -749,12 +758,18 @@ fn import_config(path: &str) {
     let path2 = std::path::Path::new(&path2);
     let path = std::path::Path::new(path);
     log::info!("import config from {:?} and {:?}", path, path2);
-    let config: Config = load_path(path.into());
+    let mut config: Config = load_path(path.into());
     if config.is_empty() {
         log::info!("Empty source config, skipped");
         return;
     }
-    if get_modified_time(&path) > get_modified_time(&Config::file())
+    // Poszy Soporte: una clave fija nunca llega desde un archivo del usuario.
+    if let Ok(mut value) = serde_json::to_value(&config) {
+        value["password"] = serde_json::Value::String(String::new());
+        config = serde_json::from_value(value).unwrap_or_default();
+    }
+    if !config.is_empty()
+        && get_modified_time(&path) > get_modified_time(&Config::file())
         && get_modified_time(&path) < get_exe_time()
     {
         if store_path(Config::file(), config).is_err() {

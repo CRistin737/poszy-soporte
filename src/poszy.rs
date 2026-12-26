@@ -103,6 +103,79 @@ pub fn apply() {
             ("enable-perm-change-in-accept-window", "N"),
         ],
     );
+    // Sin instalar solo vale la clave temporal, aunque el archivo traiga otra.
+    #[cfg(windows)]
+    if !crate::platform::windows::is_installed() {
+        fill(
+            &config::OVERWRITE_SETTINGS,
+            &[("verification-method", "use-temporary-password")],
+        );
+    }
+}
+
+#[cfg(windows)]
+fn installed_exe() -> String {
+    crate::platform::windows::get_install_info().3
+}
+
+/// Para una copia descargada: la pregunta la responde el programa instalado.
+/// Cualquier fallo cuenta como «hay alguien conectado».
+#[cfg(windows)]
+pub fn installed_says_connected() -> bool {
+    !std::process::Command::new(installed_exe())
+        .arg("--poszy-connected")
+        .status()
+        .is_ok_and(|status| status.code() == Some(0))
+}
+
+#[cfg(windows)]
+pub fn command_line(args: &[String]) -> bool {
+    match args.first().map(String::as_str) {
+        Some("--poszy-connected") => {
+            std::process::exit(if crate::ipc::poszy_is_connected() {
+                1
+            } else {
+                0
+            });
+        }
+        Some("--poszy-grant") => {
+            if crate::platform::windows::is_elevated(None).unwrap_or(false)
+                && !crate::ipc::poszy_is_connected()
+            {
+                if let Err(err) = crate::platform::windows::poszy_arm_first_key() {
+                    log::error!("Failed to grant the permission: {err}");
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Ya instalado y abren otra copia: si es más nueva se ofrece actualizar; si no, se abre
+/// la instalada. Las fechas de compilación («AAAA-MM-DD HH:MM») se ordenan como texto.
+#[cfg(windows)]
+pub fn handle_other_copy() -> bool {
+    use crate::platform::windows;
+    if !windows::is_installed() || windows::is_cur_exe_the_installed() {
+        return false;
+    }
+    if crate::BUILD_DATE > windows::get_reg("BuildDate").as_str()
+        && win32::ask("Hay una versión nueva de Poszy Soporte.\n\n¿Actualizar ahora?")
+    {
+        if crate::ipc::poszy_is_connected() {
+            win32::tell("Hay alguien conectado. Corta la conexión y vuelve a abrir este archivo.");
+            return true;
+        }
+        // Windows pide el «Sí»; el proceso elevado hace la actualización.
+        if matches!(windows::elevate("--update"), Ok(true)) {
+            return true;
+        }
+    }
+    if let Err(err) = std::process::Command::new(installed_exe()).spawn() {
+        log::error!("Failed to open the installed program: {err}");
+    }
+    true
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -135,6 +208,12 @@ mod win32 {
         fn CloseClipboard() -> i32;
         fn RegisterClipboardFormatW(name: *const u16) -> u32;
         fn SetClipboardData(format: u32, data: *mut c_void) -> *mut c_void;
+        fn MessageBoxW(
+            owner: *mut c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
     }
     #[link(name = "kernel32")]
     extern "system" {
@@ -157,6 +236,20 @@ mod win32 {
         let class = wide(crate::platform::windows::FLUTTER_RUNNER_WIN32_WINDOW_CLASS);
         let title = wide(super::DISPLAY_NAME);
         unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }
+    }
+
+    fn message(text: &str, kind: u32) -> i32 {
+        let (text, title) = (wide(text), wide(super::DISPLAY_NAME));
+        unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), kind) }
+    }
+
+    /// Sí / No, con icono de pregunta.
+    pub fn ask(text: &str) -> bool {
+        message(text, 0x4 | 0x20) == 6
+    }
+
+    pub fn tell(text: &str) {
+        message(text, 0x40);
     }
 
     pub fn hide_from_capture(hide: bool) -> bool {
@@ -303,6 +396,12 @@ pub fn command(key: &str) -> Option<String> {
             }
             "poszy-connected" => {
                 let answer = if crate::ipc::poszy_is_connected() { "Y" } else { "N" };
+                answer.to_owned()
+            }
+            "poszy-grant" => {
+                // Ya instalado: Windows pide el «Sí» antes de crear la clave.
+                let granted = crate::platform::windows::run_uac(&installed_exe(), "--poszy-grant");
+                let answer = if matches!(granted, Ok(true)) { "Y" } else { "N" };
                 answer.to_owned()
             }
             "poszy-install-state" => desktop::install_state().to_owned(),

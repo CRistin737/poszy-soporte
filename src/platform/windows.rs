@@ -1372,6 +1372,39 @@ fn get_valid_subkey() -> String {
 }
 
 // Return install options other than InstallLocation.
+const POSZY_FIRST_KEY: &str = "PoszyFirstKey";
+
+fn poszy_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn poszy_open_install_key(flags: u32) -> io::Result<RegKey> {
+    let (subkey, _, _, _) = get_install_info();
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(subkey.replace(HKLM_PREFIX, ""), flags)
+}
+
+/// Poszy Soporte: deja permiso para crear UNA clave fija. Solo un proceso elevado puede.
+pub fn poszy_arm_first_key() -> ResultType<()> {
+    poszy_open_install_key(KEY_SET_VALUE)?
+        .set_value(POSZY_FIRST_KEY, &poszy_now().to_string())?;
+    Ok(())
+}
+
+/// Gasta ese permiso; vale diez minutos.
+pub fn poszy_take_first_key() -> bool {
+    let Ok(key) = poszy_open_install_key(KEY_READ | KEY_SET_VALUE) else {
+        return false;
+    };
+    let armed: String = key.get_value(POSZY_FIRST_KEY).unwrap_or_default();
+    let Ok(armed) = armed.parse::<u64>() else {
+        return false;
+    };
+    key.delete_value(POSZY_FIRST_KEY).is_ok() && poszy_now().saturating_sub(armed) <= 600
+}
+
 pub fn get_install_options() -> String {
     let app_name = crate::get_app_name();
     let subkey = format!(".{}", app_name.to_lowercase());
@@ -1832,6 +1865,7 @@ reg add {subkey} /f /v Version /t REG_SZ /d \"{version}\"
 reg add {subkey} /f /v BuildDate /t REG_SZ /d \"{build_date}\"
 reg add {subkey} /f /v InstallLocation /t REG_SZ /d \"{path}\"
 reg add {subkey} /f /v Publisher /t REG_SZ /d \"Poszy\"
+reg add {subkey} /f /v PoszyFirstKey /t REG_SZ /d \"{first_key}\"
 reg add {subkey} /f /v VersionMajor /t REG_DWORD /d {version_major}
 reg add {subkey} /f /v VersionMinor /t REG_DWORD /d {version_minor}
 reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
@@ -1849,6 +1883,7 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
 {sleep}
     ",
         display_name = crate::poszy::display_name(&app_name),
+        first_key = poszy_now(),
         display_icon = shortcut_icon_location.as_deref().unwrap_or(exe.as_str()),
         nested_exe = escape_nested_cmd_ampersands(&exe),
         version = crate::VERSION.replace("-", "."),

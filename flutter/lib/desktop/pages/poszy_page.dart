@@ -182,6 +182,9 @@ class _PoszyHomePageState extends State<PoszyHomePage>
     await _setConsent('pending');
     if (!_installed) {
       await bind.mainGetCommon(key: 'poszy-install');
+    } else if (await bind.mainGetCommon(key: 'poszy-grant') != 'Y') {
+      await _setConsent('no');
+      showToast('No se dio el permiso.');
     }
     setState(() {});
   }
@@ -458,7 +461,9 @@ class _PoszyHomePageState extends State<PoszyHomePage>
         ]),
       ),
       _codeBox('Tu código', id, copy: id.replaceAll(' ', '')),
-      _codeBox('Clave de esta vez', shownPassword, copy: password, size: 24),
+      // Con alguien conectado la clave no se enseña.
+      _codeBox('Clave de esta vez', _connected ? '—' : shownPassword,
+          copy: _connected ? null : password, size: 24),
       _text('Dáselos solo a Poszy.'),
       if (offline) _soft('Reintentar', () => _refresh()),
       if (!_unattended)
@@ -551,10 +556,8 @@ class _PoszyConnectedPillState extends State<PoszyConnectedPill>
       final active = model.clients
           .where((c) => c.authorized && !c.disconnected)
           .toList();
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onPanStart: (_) => windowManager.startDragging(),
-        child: Padding(
+      // Fija arriba a la derecha: no se puede arrastrar fuera de la vista.
+      return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(children: [
             const Icon(Icons.circle, size: 10, color: _kGreen),
@@ -574,7 +577,6 @@ class _PoszyConnectedPillState extends State<PoszyConnectedPill>
               child: const Text('Cortar'),
             ),
           ]),
-        ),
       );
     });
   }

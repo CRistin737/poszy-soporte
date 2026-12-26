@@ -948,16 +948,8 @@ async fn handle(data: Data, stream: &mut Connection) {
             None => {
                 allow_err!(stream.send(&Data::Socks(Config::get_socks())).await);
             }
-            Some(data) => {
-                let _nat = CheckTestNatType::new();
-                if data.proxy.is_empty() {
-                    Config::set_socks(None);
-                } else {
-                    Config::set_socks(Some(data));
-                }
-                RendezvousMediator::restart();
-                log::info!("socks updated");
-            }
+            // Poszy Soporte: nadie puede desviar la conexión por un proxy.
+            Some(_) => log::warn!("Proxy changes are disabled"),
         },
         Data::SocksWs(s) => match s {
             None => {
@@ -988,7 +980,13 @@ async fn handle(data: Data, stream: &mut Connection) {
                 if name == "id" {
                     value = Some(Config::get_id());
                 } else if name == "temporary-password" {
-                    value = Some(password::temporary_password());
+                    // Poszy Soporte: con alguien conectado no se entrega.
+                    let none = crate::server::AUTHED_CONNS.lock().unwrap().is_empty();
+                    value = Some(if none {
+                        password::temporary_password()
+                    } else {
+                        String::new()
+                    });
                 } else if name == "poszy-connected" {
                     let none = crate::server::AUTHED_CONNS.lock().unwrap().is_empty();
                     value = Some(if none { "N" } else { "Y" }.to_owned());
@@ -1054,6 +1052,17 @@ async fn handle(data: Data, stream: &mut Connection) {
                     password::update_temporary_password();
                 } else if name == "permanent-password" {
                     let mut clearing = false;
+                    // Poszy Soporte: crear la clave fija exige Windows «Sí» (proceso elevado) o
+                    // la única creación que deja la instalación. Quitarla no pide nada.
+                    #[cfg(windows)]
+                    let allowed = value.is_empty()
+                        || stream.peer_pid().is_some_and(|pid| {
+                            crate::platform::windows::is_elevated(Some(pid)).unwrap_or(false)
+                        })
+                        || (crate::server::AUTHED_CONNS.lock().unwrap().is_empty()
+                            && crate::platform::windows::poszy_take_first_key());
+                    #[cfg(not(windows))]
+                    let allowed = true;
                     if Config::is_disable_change_permanent_password() {
                         log::warn!("Changing permanent password is disabled");
                         updated = false;
@@ -1062,6 +1071,9 @@ async fn handle(data: Data, stream: &mut Connection) {
                     {
                         // Poszy Soporte: nadie conectado puede darse acceso fijo.
                         log::warn!("Permanent password change rejected: a session is active");
+                        updated = false;
+                    } else if !allowed {
+                        log::warn!("Permanent password change rejected: not elevated");
                         updated = false;
                     } else {
                         let affected = crate::trusted_devices::config::changes_password(&value);
@@ -1160,8 +1172,9 @@ async fn handle(data: Data, stream: &mut Connection) {
         Data::SyncConfig(Some(configs)) => {
             // Poszy Soporte: esta vía también escribe la clave permanente.
             #[cfg(windows)]
-            if !crate::server::AUTHED_CONNS.lock().unwrap().is_empty() {
-                log::warn!("Configuration write rejected: a session is active");
+            {
+                // En Windows nadie legítimo escribe así.
+                log::warn!("Configuration write over IPC is disabled");
                 return;
             }
             let (config, config2) = *configs;
@@ -1228,38 +1241,6 @@ async fn handle(data: Data, stream: &mut Connection) {
         Data::Deployed => {
             crate::rendezvous_mediator::NEEDS_DEPLOY.store(false, Ordering::SeqCst);
             crate::rendezvous_mediator::RendezvousMediator::restart();
-        }
-        #[cfg(feature = "flutter")]
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        Data::SwitchSidesRequest(id) => {
-            let uuid = uuid::Uuid::new_v4();
-            crate::server::insert_switch_sides_uuid(id, uuid.clone());
-            crate::hbbs_http::sync::register_switch_grant(uuid.to_string());
-            allow_err!(
-                stream
-                    .send(&Data::SwitchSidesRequest(uuid.to_string()))
-                    .await
-            );
-        }
-        #[cfg(feature = "flutter")]
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        Data::SwitchSidesUuid(uuid, id, action, None) => {
-            let allowed = uuid
-                .parse::<uuid::Uuid>()
-                .map(|uuid| match action {
-                    SwitchSidesUuidAction::Check => {
-                        crate::server::has_pending_switch_sides_uuid(&id, &uuid)
-                    }
-                    SwitchSidesUuidAction::Consume => {
-                        crate::server::claim_pending_switch_sides_uuid(&id, &uuid)
-                    }
-                })
-                .unwrap_or(false);
-            allow_err!(
-                stream
-                    .send(&Data::SwitchSidesUuid(uuid, id, action, Some(allowed)))
-                    .await
-            );
         }
         #[cfg(windows)]
         Data::ControlledSessionCount(_) => {
@@ -1871,6 +1852,13 @@ async fn get_config_async(name: &str, ms_timeout: u64) -> ResultType<Option<Stri
 pub async fn poszy_is_connected() -> bool {
     if !crate::server::AUTHED_CONNS.lock().unwrap().is_empty() {
         return true;
+    }
+    // Una copia que no es la instalada no pasa la regla del canal: pregunta la instalada.
+    #[cfg(windows)]
+    if crate::platform::windows::is_installed()
+        && !crate::platform::windows::is_cur_exe_the_installed()
+    {
+        return crate::poszy::installed_says_connected();
     }
     let mut c = match connect(1000, "").await {
         Ok(c) => c,
