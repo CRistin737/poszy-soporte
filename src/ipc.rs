@@ -1872,9 +1872,14 @@ pub async fn poszy_is_connected() -> bool {
     if !crate::server::AUTHED_CONNS.lock().unwrap().is_empty() {
         return true;
     }
-    // Sin servidor no puede haber nadie conectado.
-    let Ok(mut c) = connect(1000, "").await else {
-        return false;
+    let mut c = match connect(1000, "").await {
+        Ok(c) => c,
+        // Solo «el canal no existe» prueba que no hay servidor, y sin él nadie está conectado.
+        Err(err) => {
+            return !err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        }
     };
     let name = "poszy-connected".to_owned();
     if c.send(&Data::Config((name.clone(), None))).await.is_err() {

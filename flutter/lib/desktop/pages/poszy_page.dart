@@ -32,6 +32,22 @@ Future<bool> _openWhatsAppApp(String message) async {
   }
 }
 
+/// Copia sin dejar rastro en el historial ni en la nube de Windows.
+Future<void> _copyPrivate(String text) async {
+  if (await bind.mainGetCommon(key: 'poszy-copy:$text') != 'Y') {
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+}
+
+/// Borra el portapapeles si todavía tiene la clave.
+Future<void> _wipeClipboard(String secret) async {
+  if (secret.isEmpty) return;
+  final data = await Clipboard.getData(Clipboard.kTextPlain);
+  if (data?.text?.contains(secret) ?? false) {
+    await Clipboard.setData(const ClipboardData(text: ''));
+  }
+}
+
 /// La web de WhatsApp queda en el historial: ahí nunca va una clave.
 Future<void> _openWhatsAppWeb([String? message]) async {
   final query =
@@ -51,8 +67,12 @@ class _PoszyHomePageState extends State<PoszyHomePage>
     with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   // Mientras el mouse lo mueve alguien en remoto, la ventana no responde.
   final RxBool _block = false.obs;
-  bool _connected = false;
+  // Hasta saber lo contrario, hay alguien conectado.
+  bool _connected = true;
   bool _paste = false;
+  // La clave que pudo quedar en el portapapeles.
+  String _copied = '';
+  Timer? _wipeTimer;
   Timer? _timer;
   bool _busy = false;
   String _consent = bind.mainGetLocalOption(key: _kConsent);
@@ -93,6 +113,8 @@ class _PoszyHomePageState extends State<PoszyHomePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _wipeTimer?.cancel();
+    _wipe();
     super.dispose();
   }
 
@@ -101,18 +123,33 @@ class _PoszyHomePageState extends State<PoszyHomePage>
     _consent = value;
   }
 
+  void _wipe() {
+    _wipeTimer?.cancel();
+    _wipeClipboard(_copied);
+  }
+
+  Future<void> _copySecret(String text) async {
+    await _copyPrivate(text);
+    _wipeTimer?.cancel();
+    _wipeTimer = Timer(const Duration(seconds: 90), _wipe);
+  }
+
   Future<void> _refresh() async {
     if (_busy) return;
     _busy = true;
     try {
       await gFFI.serverModel.fetchID();
       _installed = bind.mainIsInstalled();
-      _connected = await bind.mainGetCommon(key: 'poszy-connected') == 'Y';
+      _connected = await bind.mainGetCommon(key: 'poszy-connected') != 'N';
+      if (_connected) _wipe();
       if (_consent == 'pending') {
         if (_installed) {
           final key = await bind.mainGetCommon(key: 'poszy-new-key');
           if (key.isNotEmpty) {
+            // Fuera de las capturas antes de pintarla.
+            await bind.mainGetCommon(key: 'poszy-hide');
             _key = key;
+            _copied = key;
             _consent = 'yes';
           } else {
             _waitingSeconds++;
@@ -125,6 +162,8 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       }
       _unattended = _installed &&
           await bind.mainGetCommon(key: 'permanent-password-set') == 'true';
+    } catch (e) {
+      _connected = true;
     } finally {
       _busy = false;
       if (mounted) setState(() {});
@@ -132,7 +171,7 @@ class _PoszyHomePageState extends State<PoszyHomePage>
   }
 
   Future<void> _allow() async {
-    if (await bind.mainGetCommon(key: 'poszy-connected') == 'Y') {
+    if (await bind.mainGetCommon(key: 'poszy-connected') != 'N') {
       showToast('Corta la conexión antes de dar el permiso.');
       return;
     }
@@ -247,7 +286,7 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       );
 
   Widget _codeBox(String label, String shown,
-          {String? copy, double size = 30}) =>
+          {String? copy, double size = 30, VoidCallback? onCopy}) =>
       Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
@@ -269,7 +308,11 @@ class _PoszyHomePageState extends State<PoszyHomePage>
                 tooltip: 'Copiar',
                 icon: const Icon(Icons.copy_rounded, size: 18),
                 onPressed: () {
-                  Clipboard.setData(ClipboardData(text: copy));
+                  if (onCopy != null) {
+                    onCopy();
+                  } else {
+                    Clipboard.setData(ClipboardData(text: copy));
+                  }
                   showToast('Copiado');
                 },
               ),
@@ -343,11 +386,12 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       _text(
           'Con ella podremos ayudarte cuando lo necesites. Se muestra una sola vez.'),
       _codeBox('Tu código', id),
-      _codeBox('Clave de este equipo', _key, copy: _key, size: 22),
+      _codeBox('Clave de este equipo', _key,
+          copy: _key, size: 22, onCopy: () => _copySecret(_key)),
       _primary('Enviar por WhatsApp', () async {
         final opened = await _openWhatsAppApp(message);
         if (!opened) {
-          await Clipboard.setData(ClipboardData(text: message));
+          await _copySecret(message);
           await _openWhatsAppWeb();
         }
         setState(() {
@@ -364,6 +408,10 @@ class _PoszyHomePageState extends State<PoszyHomePage>
             muted: !_paste),
         _text(message, muted: false),
         _soft('Ya la envié', () {
+          _wipe();
+          // Se vuelve a mostrar en las capturas cuando la clave ya no está pintada.
+          WidgetsBinding.instance.addPostFrameCallback(
+              (_) => bind.mainGetCommon(key: 'poszy-show'));
           setState(() {
             _key = '';
             _keySent = false;

@@ -1871,6 +1871,9 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
 }
 
 pub fn run_after_install() -> ResultType<()> {
+    if crate::ipc::poszy_is_connected() {
+        bail!("Installation is not allowed while a session is active");
+    }
     let (_, _, _, exe) = get_install_info();
     run_cmds(
         native_after_install_commands(get_after_install(&exe, None, None, None), &exe, false)?,

@@ -120,6 +120,98 @@ fn new_password() -> String {
         .join("-")
 }
 
+/// Portapapeles fuera del historial y la nube de Windows, y ventana fuera de las capturas.
+#[cfg(windows)]
+mod win32 {
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
+        fn SetWindowDisplayAffinity(window: *mut c_void, affinity: u32) -> i32;
+        fn OpenClipboard(owner: *mut c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn CloseClipboard() -> i32;
+        fn RegisterClipboardFormatW(name: *const u16) -> u32;
+        fn SetClipboardData(format: u32, data: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(memory: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(memory: *mut c_void) -> i32;
+        fn GlobalFree(memory: *mut c_void) -> *mut c_void;
+    }
+
+    const CF_UNICODETEXT: u32 = 13;
+    const GMEM_MOVEABLE: u32 = 2;
+    const WDA_NONE: u32 = 0;
+    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn main_window() -> *mut c_void {
+        let class = wide(crate::platform::windows::FLUTTER_RUNNER_WIN32_WINDOW_CLASS);
+        let title = wide(super::DISPLAY_NAME);
+        unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }
+    }
+
+    pub fn hide_from_capture(hide: bool) -> bool {
+        let window = main_window();
+        let affinity = if hide {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        !window.is_null() && unsafe { SetWindowDisplayAffinity(window, affinity) } != 0
+    }
+
+    // El portapapeles abierto se queda con la memoria solo si `SetClipboardData` la acepta.
+    unsafe fn put<T: Copy>(format: u32, data: &[T]) -> bool {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(data));
+        if memory.is_null() {
+            return false;
+        }
+        let target = GlobalLock(memory) as *mut T;
+        if !target.is_null() {
+            std::ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
+            GlobalUnlock(memory);
+            if !SetClipboardData(format, memory).is_null() {
+                return true;
+            }
+        }
+        GlobalFree(memory);
+        false
+    }
+
+    pub fn copy_private(text: &str) -> bool {
+        let window = main_window();
+        if window == null_mut() {
+            return false;
+        }
+        unsafe {
+            if OpenClipboard(window) == 0 {
+                return false;
+            }
+            EmptyClipboard();
+            // Primero las marcas: sin ellas no se escribe el texto.
+            let marked = [
+                "ExcludeClipboardContentFromMonitorProcessing",
+                "CanIncludeInClipboardHistory",
+                "CanUploadToCloudClipboard",
+            ]
+            .iter()
+            .all(|name| put(RegisterClipboardFormatW(wide(name).as_ptr()), &[0u32]));
+            let ok = marked && put(CF_UNICODETEXT, &wide(text));
+            CloseClipboard();
+            ok
+        }
+    }
+}
+
 #[cfg(windows)]
 mod desktop {
     use super::*;
@@ -196,7 +288,14 @@ mod desktop {
 pub fn command(key: &str) -> Option<String> {
     #[cfg(windows)]
     {
+        if let Some(text) = key.strip_prefix("poszy-copy:") {
+            return Some(if win32::copy_private(text) { "Y" } else { "N" }.to_owned());
+        }
         return Some(match key {
+            "poszy-hide" | "poszy-show" => {
+                win32::hide_from_capture(key == "poszy-hide");
+                "".to_owned()
+            }
             "poszy-install" => {
                 desktop::install();
                 "".to_owned()

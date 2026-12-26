@@ -256,7 +256,7 @@ pub fn core_main() -> Option<CoreMainAction> {
                 if let Err(err) = platform::schedule_current_verified_update_file_cleanup() {
                     log::warn!("Failed to schedule verified update file cleanup: {}", err);
                 }
-                if config::is_disable_installation() {
+                if config::is_disable_installation() || crate::ipc::poszy_is_connected() {
                     return None;
                 }
 
