@@ -1050,11 +1050,13 @@ async fn handle(data: Data, stream: &mut Connection) {
                 } else if name == "temporary-password" {
                     password::update_temporary_password();
                 } else if name == "permanent-password" {
+                    let mut clearing = false;
                     if Config::is_disable_change_permanent_password() {
                         log::warn!("Changing permanent password is disabled");
                         updated = false;
                     } else {
                         let affected = crate::trusted_devices::config::changes_password(&value);
+                        clearing = value.is_empty();
                         updated =
                             match crate::trusted_devices::config::update_auth(affected, move || {
                                 crate::trusted_devices::config::set_password(&value)
@@ -1071,6 +1073,12 @@ async fn handle(data: Data, stream: &mut Connection) {
                     // Explicitly ACK/NACK permanent-password writes. This allows UIs/FFI to
                     // distinguish "accepted by daemon" vs "IPC send succeeded" without
                     // reading back any secret.
+                    // Poszy Soporte: quitar el permiso corta también las sesiones abiertas.
+                    if updated && clearing {
+                        for c in crate::server::AUTHED_CONNS.lock().unwrap().iter() {
+                            c.sender.send(Data::Close).ok();
+                        }
+                    }
                     let ack = if updated { "Y" } else { "N" }.to_owned();
                     allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
                 } else if name == "salt" {

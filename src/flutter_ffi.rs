@@ -2755,6 +2755,9 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    if let Some(res) = crate::poszy::command(&key) {
+        return res;
+    }
     if key == "is-printer-installed" {
         #[cfg(target_os = "windows")]
         {

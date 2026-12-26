@@ -93,6 +93,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
   }
 
+  // Poszy Soporte: el nombre interno no lleva espacios; el título de la ventana sí.
+  if (app_name == L"PoszySoporte") {
+    app_name = L"Poszy Soporte";
+  }
+
   // Uri links dispatch
   HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
   if (hwnd != NULL) {

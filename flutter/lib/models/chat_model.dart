@@ -387,9 +387,8 @@ class ChatModel with ChangeNotifier {
       return;
     }
     if (text.isEmpty) return;
-    if (desktopType == DesktopType.cm) {
-      await showCmWindow();
-    }
+    // Poszy Soporte: el aviso no tiene chat.
+    if (desktopType == DesktopType.cm) return;
     String? peerId;
     if (id == clientModeID) {
       peerId = session.id;

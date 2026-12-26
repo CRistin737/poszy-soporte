@@ -128,6 +128,9 @@ class ServerModel with ChangeNotifier {
 
   List<Client> get clients => _clients;
 
+  bool get _hasActiveClient =>
+      _clients.any((c) => c.authorized && !c.disconnected);
+
   final controller = ScrollController();
 
   WeakReference<FFI> parent;
@@ -164,15 +167,19 @@ class ServerModel with ChangeNotifier {
           debugPrint("clients not match!");
           updateClientState(res);
         } else {
-          if (_clients.isEmpty) {
+          // Poszy Soporte: el aviso solo se ve con alguien conectado.
+          if (_hasActiveClient) {
+            if (!hideCm) showCmWindow();
+          } else {
             hideCmWindow();
+          }
+          if (_clients.every((c) => c.disconnected)) {
             if (_zeroClientLengthCounter++ == 12) {
               // 6 second
               windowManager.close();
             }
           } else {
             _zeroClientLengthCounter = 0;
-            if (!hideCm) showCmWindow();
           }
         }
       }
@@ -520,7 +527,7 @@ class ServerModel with ChangeNotifier {
       }
     }
     if (desktopType == DesktopType.cm) {
-      if (_clients.isEmpty) {
+      if (!_hasActiveClient) {
         hideCmWindow();
       } else if (!hideCm) {
         showCmWindow();
@@ -566,7 +573,7 @@ class ServerModel with ChangeNotifier {
         _clients.removeAt(index_disconnected);
         tabController.remove(index_disconnected);
       }
-      if (desktopType == DesktopType.cm && !hideCm) {
+      if (desktopType == DesktopType.cm && !hideCm && client.authorized) {
         showCmWindow();
       }
       scrollToBottom();
@@ -585,16 +592,6 @@ class ServerModel with ChangeNotifier {
         closable: false,
         onTap: () {},
         page: desktop.buildConnectionCard(client)));
-    Future.delayed(Duration.zero, () async {
-      if (!hideCm) windowOnTop(null);
-    });
-    // Only do the hidden task when on Desktop.
-    if (client.authorized && isDesktop) {
-      cmHiddenTimer = Timer(const Duration(seconds: 3), () {
-        if (!hideCm) windowManager.minimize();
-        cmHiddenTimer = null;
-      });
-    }
     parent.target?.chatModel
         .updateConnIdOfKey(MessageKey(client.peerId, client.id));
   }

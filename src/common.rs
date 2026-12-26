@@ -1277,7 +1277,8 @@ pub fn get_custom_rendezvous_server(custom: String) -> String {
 
 #[inline]
 pub fn get_api_server(api: String, custom: String) -> String {
-    if Config::no_register_device() {
+    // Poszy Soporte no tiene servidor API: no se envía inventario ni auditoría.
+    if Config::no_register_device() || is_custom_client() {
         return "".to_owned();
     }
     let mut res = get_api_server_(api, custom);
@@ -2516,25 +2517,8 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 }
 
 pub fn load_custom_client() {
-    #[cfg(debug_assertions)]
-    if let Ok(data) = std::fs::read_to_string("./custom.txt") {
-        read_custom_client(data.trim());
-        return;
-    }
-    let Some(path) = std::env::current_exe().map_or(None, |x| x.parent().map(|x| x.to_path_buf()))
-    else {
-        return;
-    };
-    #[cfg(target_os = "macos")]
-    let path = path.join("../Resources");
-    let path = path.join("custom.txt");
-    if path.is_file() {
-        let Ok(data) = std::fs::read_to_string(&path) else {
-            log::error!("Failed to read custom client config");
-            return;
-        };
-        read_custom_client(&data.trim());
-    }
+    // Poszy Soporte: la configuración va en el programa; `custom.txt` no se lee.
+    crate::poszy::apply();
 }
 
 fn read_custom_client_advanced_settings(
