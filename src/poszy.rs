@@ -103,6 +103,8 @@ pub fn apply() {
             ("enable-perm-change-in-accept-window", "N"),
         ],
     );
+    // Un proxy guardado desviaría la conexión: se borra antes de usar la red.
+    config::Config::set_socks(None);
     // Sin instalar solo vale la clave temporal, aunque el archivo traiga otra.
     #[cfg(windows)]
     if !crate::platform::windows::is_installed() {
