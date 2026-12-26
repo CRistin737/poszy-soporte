@@ -126,6 +126,28 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Poner unzip si falta
+        shell: bash
+        run: |
+          command -v unzip && exit 0
+          dir="$RUNNER_TEMP/shim"
+          mkdir -p "$dir"
+          cat > "$dir/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          # Sustituto mínimo para `unzip [-q] [-o] archivo -d carpeta`, con 7z.
+          zip="" out="."
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) out="$2"; shift 2 ;;
+              -*) shift ;;
+              *) zip="$1"; shift ;;
+            esac
+          done
+          exec 7z x -y "-o$out" "$zip" >/dev/null
+          SHIM
+          chmod +x "$dir/unzip"
+          cygpath -w "$dir" >> "$GITHUB_PATH"
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
