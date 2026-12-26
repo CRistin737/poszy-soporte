@@ -33,10 +33,10 @@ Future<bool> _openWhatsAppApp(String message) async {
 }
 
 /// Copia sin dejar rastro en el historial ni en la nube de Windows.
-Future<void> _copyPrivate(String text) async {
-  if (await bind.mainGetCommon(key: 'poszy-copy:$text') != 'Y') {
-    await Clipboard.setData(ClipboardData(text: text));
-  }
+Future<bool> _copyPrivate(String text) async {
+  if (await bind.mainGetCommon(key: 'poszy-copy:$text') == 'Y') return true;
+  showToast('No se pudo copiar. Inténtalo otra vez.');
+  return false;
 }
 
 /// Borra el portapapeles si todavía tiene la clave.
@@ -128,10 +128,11 @@ class _PoszyHomePageState extends State<PoszyHomePage>
     _wipeClipboard(_copied);
   }
 
-  Future<void> _copySecret(String text) async {
-    await _copyPrivate(text);
+  Future<bool> _copySecret(String text) async {
+    if (!await _copyPrivate(text)) return false;
     _wipeTimer?.cancel();
     _wipeTimer = Timer(const Duration(seconds: 90), _wipe);
+    return true;
   }
 
   Future<void> _refresh() async {
@@ -286,7 +287,7 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       );
 
   Widget _codeBox(String label, String shown,
-          {String? copy, double size = 30, VoidCallback? onCopy}) =>
+          {String? copy, double size = 30, Future<bool> Function()? onCopy}) =>
       Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
@@ -307,9 +308,9 @@ class _PoszyHomePageState extends State<PoszyHomePage>
               IconButton(
                 tooltip: 'Copiar',
                 icon: const Icon(Icons.copy_rounded, size: 18),
-                onPressed: () {
+                onPressed: () async {
                   if (onCopy != null) {
-                    onCopy();
+                    if (!await onCopy()) return;
                   } else {
                     Clipboard.setData(ClipboardData(text: copy));
                   }
@@ -391,7 +392,7 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       _primary('Enviar por WhatsApp', () async {
         final opened = await _openWhatsAppApp(message);
         if (!opened) {
-          await _copySecret(message);
+          if (!await _copySecret(message)) return;
           await _openWhatsAppWeb();
         }
         setState(() {

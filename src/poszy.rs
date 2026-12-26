@@ -289,7 +289,8 @@ pub fn command(key: &str) -> Option<String> {
     #[cfg(windows)]
     {
         if let Some(text) = key.strip_prefix("poszy-copy:") {
-            return Some(if win32::copy_private(text) { "Y" } else { "N" }.to_owned());
+            let copied = !crate::ipc::poszy_is_connected() && win32::copy_private(text);
+            return Some(if copied { "Y" } else { "N" }.to_owned());
         }
         return Some(match key {
             "poszy-hide" | "poszy-show" => {
