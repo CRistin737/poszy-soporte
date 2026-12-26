@@ -154,6 +154,11 @@ pub fn command_line(args: &[String]) -> bool {
     }
 }
 
+#[cfg(windows)]
+pub fn tell_connected() {
+    win32::tell("Hay alguien conectado. Corta la conexión y vuelve a abrir este archivo.");
+}
+
 /// Ya instalado y abren otra copia: si es más nueva se ofrece actualizar; si no, se abre
 /// la instalada. Las fechas de compilación («AAAA-MM-DD HH:MM») se ordenan como texto.
 #[cfg(windows)]
@@ -166,13 +171,14 @@ pub fn handle_other_copy() -> bool {
         && win32::ask("Hay una versión nueva de Poszy Soporte.\n\n¿Actualizar ahora?")
     {
         if crate::ipc::poszy_is_connected() {
-            win32::tell("Hay alguien conectado. Corta la conexión y vuelve a abrir este archivo.");
+            tell_connected();
             return true;
         }
         // Windows pide el «Sí»; el proceso elevado hace la actualización.
         if matches!(windows::elevate("--update"), Ok(true)) {
             return true;
         }
+        win32::tell("No se actualizó. Vuelve a abrir este archivo y responde «Sí» a Windows.");
     }
     if let Err(err) = std::process::Command::new(installed_exe()).spawn() {
         log::error!("Failed to open the installed program: {err}");
@@ -242,6 +248,8 @@ mod win32 {
 
     fn message(text: &str, kind: u32) -> i32 {
         let (text, title) = (wide(text), wide(super::DISPLAY_NAME));
+        // MB_SETFOREGROUND: que no quede escondido detrás de otra ventana.
+        let kind = kind | 0x10000;
         unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), kind) }
     }
 

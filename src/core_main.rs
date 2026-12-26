@@ -265,23 +265,21 @@ pub fn core_main() -> Option<CoreMainAction> {
                 if let Err(err) = platform::schedule_current_verified_update_file_cleanup() {
                     log::warn!("Failed to schedule verified update file cleanup: {}", err);
                 }
-                if config::is_disable_installation() || crate::ipc::poszy_is_connected() {
+                if config::is_disable_installation() {
+                    return None;
+                }
+                #[cfg(windows)]
+                if crate::ipc::poszy_is_connected() {
+                    crate::poszy::tell_connected();
                     return None;
                 }
 
-                let text = match crate::platform::prepare_custom_client_update() {
-                    Err(e) => {
-                        log::error!("Error preparing custom client update: {}", e);
+                let text = match platform::update_me(false) {
+                    Ok(_) => "Updated successfully!".to_string(),
+                    Err(err) => {
+                        log::error!("Failed with error: {err}");
                         "Update failed!".to_string()
                     }
-                    Ok(false) => "Update failed!".to_string(),
-                    Ok(true) => match platform::update_me(false) {
-                        Ok(_) => "Updated successfully!".to_string(),
-                        Err(err) => {
-                            log::error!("Failed with error: {err}");
-                            "Update failed!".to_string()
-                        }
-                    },
                 };
                 Toast::new(Toast::POWERSHELL_APP_ID)
                     .title(&config::APP_NAME.read().unwrap())

@@ -1979,8 +1979,8 @@ pub async fn set_permanent_password_with_ack(v: String) -> ResultType<bool> {
 }
 
 async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
-    // The daemon ACK/NACK is expected quickly since it applies the config in-process.
-    let ms_timeout = 1_000;
+    // Poszy Soporte: un equipo lento no debe gastar la única creación sin recibir el «Y».
+    let ms_timeout = 10_000;
     let mut c = connect(ms_timeout, "").await?;
     c.send_config("permanent-password", v).await?;
     if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
@@ -1988,8 +1988,11 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
             let v = v.trim();
             let ok = v == "Y";
             if ok {
+                // Ya se guardó en el servicio: fallar la copia local no cambia la respuesta.
                 #[cfg(target_os = "windows")]
-                sync_security_config_from_server(&mut c).await?;
+                if let Err(err) = sync_security_config_from_server(&mut c).await {
+                    log::warn!("Failed to copy the configuration from the service: {err:#}");
+                }
                 // Ensure the hashed permanent password storage is written to the user config file.
                 // This sync must not affect the daemon ACK outcome.
                 #[cfg(not(target_os = "windows"))]

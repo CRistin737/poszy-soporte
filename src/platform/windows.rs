@@ -3758,6 +3758,17 @@ taskkill /F /IM {app_name}.exe{filter}
         b: true,
         f: Box::new(move || {
             let is_root = is_root();
+            // Poszy Soporte: este actualizador está elevado. El Explorador abre la instalada
+            // sin elevar, y ella vuelve a poner el icono.
+            if !is_root {
+                let opened = installer_shell::get_system_executable("..\\explorer.exe")
+                    .and_then(|explorer| {
+                        std::process::Command::new(explorer).arg(&exe).spawn()?;
+                        Ok(())
+                    });
+                allow_err!(opened);
+                return;
+            }
             if tray_sessions.is_empty() {
                 log::info!("No tray process found.");
             } else {

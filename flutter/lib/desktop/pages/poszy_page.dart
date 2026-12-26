@@ -372,8 +372,8 @@ class _PoszyHomePageState extends State<PoszyHomePage>
       _title(_installed ? 'Preparando tu clave…' : 'Instalando…'),
       if (!slow) const LinearProgressIndicator(),
       if (slow) ...[
-        _text(
-            'Está tardando más de lo normal. Reinicia la computadora y abre Poszy Soporte otra vez.'),
+        _text('Está tardando más de lo normal.'),
+        _primary('Intentar otra vez', _allow),
         _soft('Volver', () async {
           await _setConsent('no');
           setState(() {});
